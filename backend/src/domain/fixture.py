@@ -17,5 +17,9 @@ def sample_rows():
     for i in range(180):
         measurements = observation(i, rng)
         values = {key: value.item() if isinstance(value, np.generic) else value for key, value in measurements.items()}
-        rows.append({"id": f"seal-in-{i + 1:03d}", **values})
+        rows.append({
+            "id": f"seal-in-{i + 1:03d}",
+            "roll_id": f"roll-{(i * 7 + 3) % 12 + 1:02d}",  # 12 rolls in a scrambled order
+            **values,
+        })
     return rows

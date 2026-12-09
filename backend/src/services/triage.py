@@ -13,6 +13,10 @@ def candidates(run_id, limit, offset):
     return {
         "run_id": run["id"],
         "next_action": result["handoff"]["action"],
+        "reason": result["handoff"]["reason"],
+        "grouping": result["handoff"]["grouping"],
+        "units": result["handoff"]["units"],
+        "supported_units": result["handoff"]["supported_units"],
         "total": len(flagged),
         "offset": offset,
         "items": flagged[offset:offset + limit],

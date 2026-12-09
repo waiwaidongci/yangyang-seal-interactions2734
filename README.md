@@ -50,9 +50,9 @@ curl --fail http://127.0.0.1:18233/api/workflow
 1. 分析员在 08:30 从 `POST /api/auth/login` 获得令牌。
 2. 值班员通过 `GET /api/seal-coupons` 定位 `seal-coupon-p02.csv`。自有批次通过 `POST /api/seal-coupons` 以名称和 JSON 行导入。CSV 文件通过 `POST /api/seal-coupons/csv?name=<文件名>` 上传，请求类型为 `text/csv`。
 3. 通过 `POST /api/runs` 提交 `dataset_id` 及可选 `parameters`。重复请求复用 `Idempotency-Key`。
-4. 运行从 `queued` 进入 `running`，最终保存 `succeeded` 或 `failed`。使用 `GET /api/runs/{id}` 获取结果。通过 `GET /api/runs/{id}/triage` 分页取得待复核项。
-5. 审核员检查 多项式交叉项 指标 `interaction_gain`。门槛为 ≥ 0.05，低质量输出只能拒绝。
-6. 审核员向 `PUT /api/runs/{id}/review` 写入 `approve` 或 `reject` 及说明。
+4. 运行从 `queued` 进入 `running`，最终保存 `succeeded` 或 `failed`。使用 `GET /api/runs/{id}` 获取结果。通过 `GET /api/runs/{id}/triage` 分页取得待复核项。180 枚、12 卷的回读在 2 秒内完成；请求重试（同一 `Idempotency-Key`）返回同一运行，放行状态与弱签清单保持不变。
+5. 审核员检查 多项式交叉项 指标 `interaction_gain`。门槛为 ≥ 0.05 且多数卷自身留出增益为正；低质量输出只能拒绝。
+6. 审核员向 `PUT /api/runs/{id}/review` 写入 `approve` 或 `reject` 及说明。`approve` 需要放行判定 `release_ready` 为真；分组不足时只能拒绝。
 7. 下游从 `GET /api/runs/{id}/release` 取带输入 SHA-256 的发布清单，并从同前缀的 `release.csv` 获取观测级或特征级交付。
 
 登录请求样例
@@ -71,12 +71,27 @@ curl --fail http://127.0.0.1:18233/api/auth/login \
 
 | 字段 | 输入范围 |
 |---|---|
+| `id` | 批次内唯一，1–48 字符 |
+| `roll_id` | 可选，1–48 字符；同卷试片共用同一卷号 |
 | `dwell_s` | 0.5–12 |
 | `humidity` | 20–85 |
 | `stock_gsm` | 50–400 |
 | `peel_n` | 0–40 |
 
-调优字段为 `ridge_alpha`。可查阅 `backend/src/domain/algorithm.py` 中的拟合、指标和导出字段。`fixture.py` 固定模拟数据随机种子，作业保存输入哈希及算法参数。演示数据用于验证代码和交接流程，门槛为该模拟团队的验收设置。
+### 纸卷分组放行
+
+同卷切出的试片不是独立证据，因此校验按卷分组：整卷要么全部用于拟合，要么整卷留出，绝不跨在两侧；拟合与评分时每卷总权重相同。这样同一卷多录几枚只会增加该卷的采样点，不会放大它在结论中的分量。试片导入顺序不影响结果（计算按 `id` 排序）。
+
+带 `roll_id` 的批次必须整批标注；只标注一部分会被拒绝（`invalid_observations`）。未标注卷号的旧批次按试片逐条校验，沿用原门槛。
+
+`interaction_gain` 取各单元（每卷，旧批次为每枚试片）留出增益的中位数，每单元一票。放行需同时满足：
+
+1. 中位增益 ≥ 0.05；
+2. 严格多数卷自身留出增益为正。
+
+因此无改善批次不能靠某一有利卷过关；真正在多数卷上有效的批次也不会因个别不利卷停试。只有一卷的批次无法留出独立证据，返回 `insufficient_rolls` 并沿用 `repeat_seal_coupon_test`。响应中的 `release_ready`、`reason`、`units`、`supported_units` 和 `triage` 的 `next_action` 均反映上述判断；审核通过也以 `release_ready` 为准。
+
+调优字段为 `ridge_alpha`。可查阅 `backend/src/domain/algorithm.py` 中的拟合、指标和导出字段。`fixture.py` 固定模拟数据随机种子并生成 12 卷 180 枚乱序试片，作业保存输入哈希及算法参数。演示数据用于验证代码和交接流程，门槛为该模拟团队的验收设置。
 
 ## 源码
 

@@ -11,17 +11,21 @@ def parse_cell(raw, field):
     kind = Observation.model_fields[field].annotation
     if kind is str:
         return raw
+    if kind == str | None:
+        # Optional roll identifier: an empty cell means "not declared".
+        return raw or None
     return kind(raw)
 
 
 def read_upload(name, content):
     reference = Observation.model_fields
+    required = set(reference) - {"roll_id"}
     try:
         decoded = content.decode("utf-8-sig")
         records = csv.DictReader(io.StringIO(decoded, newline=""), strict=True)
         headers = records.fieldnames
-        if headers is None or len(headers) != len(reference) or set(headers) != set(reference):
-            raise ValueError("CSV columns must match the observation schema.")
+        if headers is None or set(headers) not in (required, set(reference)) or len(headers) != len(set(headers)):
+            raise ValueError("CSV columns must match the observation schema; roll_id is optional.")
         rows = []
         for line, row in enumerate(records, 2):
             if len(rows) >= 5000:
